@@ -1,0 +1,68 @@
+import type { FoodListing } from '@/types/food-listing';
+
+function expiresIn(minutes: number) {
+  return new Date(Date.now() + minutes * 60_000).toISOString();
+}
+
+export const MOCK_FOOD_LISTINGS: FoodListing[] = [
+  {
+    id: 'food-001',
+    name: 'Nasi ayam bumbu rujak',
+    description: 'Porsi makan siang, dikemas rapi dan siap diambil.',
+    quantity: 8,
+    unit: 'porsi',
+    expiresAt: expiresIn(150),
+    location: { latitude: -6.2297, longitude: 106.8456 },
+    category: 'Siap santap',
+    donorName: 'Dapur Berbagi',
+    pickupArea: 'Tebet, Jakarta Selatan',
+    distanceKm: 0.8,
+    illustration: '🍱',
+    illustrationColor: '#FFF0D8',
+  },
+  {
+    id: 'food-002',
+    name: 'Roti gandum & pastry',
+    description: 'Sisa produksi pagi ini, masih segar dan tersimpan baik.',
+    quantity: 6,
+    unit: 'bungkus',
+    expiresAt: expiresIn(210),
+    location: { latitude: -6.2432, longitude: 106.8317 },
+    category: 'Roti & kue',
+    donorName: 'Roti Pagi',
+    pickupArea: 'Pancoran, Jakarta Selatan',
+    distanceKm: 1.4,
+    illustration: '🥐',
+    illustrationColor: '#FCE8D8',
+  },
+  {
+    id: 'food-003',
+    name: 'Paket sayur dan buah',
+    description: 'Bayam, tomat, dan pisang pilihan untuk dibagikan.',
+    quantity: 4,
+    unit: 'paket',
+    expiresAt: expiresIn(300),
+    location: { latitude: -6.2154, longitude: 106.8312 },
+    category: 'Buah & sayur',
+    donorName: 'Pasar Segar',
+    pickupArea: 'Manggarai, Jakarta Selatan',
+    distanceKm: 2.1,
+    illustration: '🥬',
+    illustrationColor: '#E3F3DF',
+  },
+  {
+    id: 'food-004',
+    name: 'Bento sayur panggang',
+    description: 'Menu makan sore dengan sayuran panggang dan nasi.',
+    quantity: 5,
+    unit: 'porsi',
+    expiresAt: expiresIn(90),
+    location: { latitude: -6.2448, longitude: 106.8582 },
+    category: 'Siap santap',
+    donorName: 'Kantin Hijau',
+    pickupArea: 'Kuningan, Jakarta Selatan',
+    distanceKm: 3.2,
+    illustration: '🥗',
+    illustrationColor: '#E2F2E9',
+  },
+];

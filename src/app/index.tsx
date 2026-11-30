@@ -1,98 +1,484 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
+import { useCallback, useMemo, useState, memo } from 'react';
+import {
+  FlatList,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type ListRenderItemInfo,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import { Link } from 'expo-router';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { FoodItemCard } from '@/components/food-item-card';
+import { MOCK_FOOD_LISTINGS } from '@/constants/mock-food-items';
+import { useTheme } from '@/hooks/use-theme';
+import { calculateHaversineDistance } from '@/utils/spatial/haversine';
+import { useLocationStore } from '@/stores/location-store';
+import type { FoodCategory, FoodListing } from '@/types/food-listing';
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
+type CategoryFilter = 'Semua' | FoodCategory;
+
+const CATEGORY_FILTERS: CategoryFilter[] = [
+  'Semua',
+  'Siap santap',
+  'Roti & kue',
+  'Buah & sayur',
+];
+
+const ItemSeparator = () => <View style={styles.itemSeparator} />;
+
+const CategoryChip = memo(function CategoryChip({
+  label,
+  selected,
+  onSelect,
+}: {
+  label: CategoryFilter;
+  selected: boolean;
+  onSelect: (category: CategoryFilter) => void;
+}) {
+  const theme = useTheme();
+
   return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={() => onSelect(label)}
+      style={[
+        styles.categoryChip,
+        {
+          backgroundColor: selected ? '#176B4A' : theme.backgroundElement,
+        },
+      ]}>
+      <Text style={[styles.categoryChipText, { color: selected ? '#FFFFFF' : theme.text }]}>
+        {label}
+      </Text>
+    </Pressable>
   );
-}
+});
 
 export default function HomeScreen() {
+  const theme = useTheme();
+  const recipientCoordinates = useLocationStore((state) => state.coordinates);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('Semua');
+
+  const filteredItems = useMemo(() => {
+    const query = searchQuery.trim().toLocaleLowerCase('id-ID');
+
+    return MOCK_FOOD_LISTINGS.filter((item) => {
+      const matchesCategory =
+        selectedCategory === 'Semua' || item.category === selectedCategory;
+      const matchesSearch =
+        query.length === 0 ||
+        `${item.name} ${item.description} ${item.donorName}`
+          .toLocaleLowerCase('id-ID')
+          .includes(query);
+
+      return matchesCategory && matchesSearch;
+    })
+      .map((item) => ({
+        ...item,
+        distanceKm: recipientCoordinates
+          ? calculateHaversineDistance(recipientCoordinates, item.location) / 1000
+          : item.distanceKm,
+      }))
+      .sort((first, second) => first.distanceKm - second.distanceKm);
+  }, [recipientCoordinates, searchQuery, selectedCategory]);
+
+  const handleSearchChange = useCallback((value: string) => {
+    setSearchQuery(value);
+  }, []);
+
+  const handleSelectCategory = useCallback((category: CategoryFilter) => {
+    setSelectedCategory(category);
+  }, []);
+
+  const renderFoodItem = useCallback(
+    ({ item }: ListRenderItemInfo<FoodListing>) => <FoodItemCard item={item} />,
+    []
+  );
+
+  const keyExtractor = useCallback((item: FoodListing) => item.id, []);
+
+  const listHeader = (
+    <View>
+      <View style={styles.brandRow}>
+        <View style={styles.brandMark}>
+          <Text style={styles.brandMarkText}>N</Text>
+        </View>
+        <View style={styles.brandCopy}>
+          <Text style={[styles.brandName, { color: theme.text }]}>NyamBagi</Text>
+          <Text style={[styles.brandTagline, { color: theme.textSecondary }]}>
+            Berbagi pangan, kurangi terbuang
+          </Text>
+        </View>
+      </View>
+
+      <Link href="/map" asChild>
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel="Buka peta dan aktifkan lokasi penerima"
+          style={styles.locationRow}>
+          <Text style={styles.locationIcon}>⌖</Text>
+          <View style={styles.locationCopy}>
+            <Text style={[styles.locationLabel, { color: theme.textSecondary }]}>
+              LOKASI PENERIMA
+            </Text>
+            <Text style={[styles.locationName, { color: theme.text }]}>
+              {recipientCoordinates ? 'Lokasi GPS terakhir' : 'Jakarta Selatan '}
+              {!recipientCoordinates && <Text style={styles.demoLabel}>· Demo</Text>}
+            </Text>
+          </View>
+          <Text style={styles.locationChevron}>Buka peta ›</Text>
+        </Pressable>
+      </Link>
+
+      <View style={styles.heroCard}>
+        <View style={styles.heroBadge}>
+          <Text style={styles.heroBadgeText}>♻  MAKANAN LAYAK, MANFAAT BERTAMBAH</Text>
+        </View>
+        <Text style={styles.heroTitle}>Selamatkan makanan.{"\n"}Bagikan kebaikan.</Text>
+        <Text style={styles.heroDescription}>
+          Temukan surplus makanan dari mitra sekitar dan bantu makanan baik sampai ke penerima.
+        </Text>
+        <View style={styles.heroFooter}>
+          <View style={styles.heroDot} />
+          <Text style={styles.heroFooterText}>Pilihan makanan hari ini</Text>
+        </View>
+        <Text style={styles.heroDecoration}>♧</Text>
+      </View>
+
+      <View
+        style={[
+          styles.searchContainer,
+          { backgroundColor: theme.backgroundElement, borderColor: theme.backgroundSelected },
+        ]}>
+        <Text style={styles.searchIcon}>⌕</Text>
+        <TextInput
+          accessibilityLabel="Cari makanan surplus"
+          onChangeText={handleSearchChange}
+          placeholder="Cari makanan, bahan, atau mitra"
+          placeholderTextColor={theme.textSecondary}
+          returnKeyType="search"
+          style={[styles.searchInput, { color: theme.text }]}
+          value={searchQuery}
+        />
+        {searchQuery.length > 0 && (
+          <Pressable
+            accessibilityLabel="Hapus pencarian"
+            accessibilityRole="button"
+            onPress={() => handleSearchChange('')}
+            hitSlop={8}>
+            <Text style={[styles.clearSearch, { color: theme.textSecondary }]}>×</Text>
+          </Pressable>
+        )}
+      </View>
+
+      <ScrollView
+        horizontal
+        contentContainerStyle={styles.categoryList}
+        showsHorizontalScrollIndicator={false}>
+        {CATEGORY_FILTERS.map((category) => (
+          <CategoryChip
+            key={category}
+            label={category}
+            onSelect={handleSelectCategory}
+            selected={selectedCategory === category}
+          />
+        ))}
+      </ScrollView>
+
+      <View style={styles.sectionHeading}>
+        <View style={styles.sectionTitleCopy}>
+          <Text style={[styles.sectionEyebrow, { color: '#176B4A' }]}>TEMUKAN DI SEKITAR</Text>
+          <Text style={[styles.sectionTitle, { color: theme.text }]}>Makanan surplus</Text>
+        </View>
+        <View style={[styles.resultCount, { backgroundColor: theme.backgroundElement }]}>
+          <Text style={[styles.resultCountText, { color: theme.text }]}>
+            {filteredItems.length} paket
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+
+  const listFooter = (
+    <Text style={[styles.distanceNote, { color: theme.textSecondary }]}>
+      {recipientCoordinates
+        ? 'Jarak dihitung dari posisi GPS terakhir dan daftar diurutkan dari yang terdekat.'
+        : 'Jarak masih berupa contoh. Buka peta untuk meminta izin dan mengaktifkan lokasi penerima.'}
+    </Text>
+  );
+
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
-
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
-
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
-
-        {Platform.OS === 'web' && <WebBadge />}
-      </SafeAreaView>
-    </ThemedView>
+    <SafeAreaView
+      edges={['top', 'left', 'right']}
+      style={[styles.safeArea, { backgroundColor: theme.background }]}>
+      <StatusBar style={theme.background === '#000000' ? 'light' : 'dark'} />
+      <FlatList
+        contentContainerStyle={styles.listContent}
+        data={filteredItems}
+        initialNumToRender={4}
+        ItemSeparatorComponent={ItemSeparator}
+        keyExtractor={keyExtractor}
+        ListEmptyComponent={
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyIcon}>🥬</Text>
+            <Text style={[styles.emptyTitle, { color: theme.text }]}>Belum ada yang cocok</Text>
+            <Text style={[styles.emptyDescription, { color: theme.textSecondary }]}>
+              Coba kata kunci atau kategori lain.
+            </Text>
+          </View>
+        }
+        ListFooterComponent={filteredItems.length > 0 ? listFooter : null}
+        ListHeaderComponent={listHeader}
+        maxToRenderPerBatch={4}
+        keyboardShouldPersistTaps="handled"
+        removeClippedSubviews={Platform.OS === 'android'}
+        renderItem={renderFoodItem}
+        showsVerticalScrollIndicator={false}
+        windowSize={5}
+      />
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
-  },
   safeArea: {
     flex: 1,
-    paddingHorizontal: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
   },
-  heroSection: {
+  listContent: {
+    flexGrow: 1,
+    width: '100%',
+    maxWidth: 760,
+    alignSelf: 'center',
+    paddingHorizontal: 20,
+    paddingBottom: Platform.OS === 'web' ? 96 : 28,
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingTop: 10,
+    marginBottom: 16,
+  },
+  brandMark: {
+    width: 42,
+    height: 42,
+    borderRadius: 15,
+    backgroundColor: '#176B4A',
     alignItems: 'center',
     justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+    marginRight: 11,
   },
-  title: {
+  brandMarkText: {
+    color: '#FFFFFF',
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  brandCopy: {
+    flex: 1,
+  },
+  brandName: {
+    fontSize: 18,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  brandTagline: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  locationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 17,
+    paddingVertical: 5,
+  },
+  locationIcon: {
+    color: '#176B4A',
+    fontSize: 25,
+    width: 34,
     textAlign: 'center',
   },
-  code: {
-    textTransform: 'uppercase',
+  locationCopy: {
+    flex: 1,
   },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
+  locationLabel: {
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 1,
+  },
+  locationName: {
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  demoLabel: {
+    color: '#718078',
+    fontWeight: '500',
+  },
+  locationChevron: {
+    color: '#176B4A',
+    fontSize: 20,
+    paddingHorizontal: 7,
+  },
+  heroCard: {
+    overflow: 'hidden',
+    backgroundColor: '#155B40',
+    borderRadius: 24,
+    paddingHorizontal: 21,
+    paddingVertical: 20,
+    marginBottom: 17,
+  },
+  heroBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(255,255,255,0.13)',
+    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 14,
+  },
+  heroBadgeText: {
+    color: '#D9F3E2',
+    fontSize: 9,
+    letterSpacing: 0.7,
+    fontWeight: '700',
+  },
+  heroTitle: {
+    color: '#FFFFFF',
+    fontSize: 25,
+    lineHeight: 31,
+    fontWeight: '800',
+    letterSpacing: -0.6,
+  },
+  heroDescription: {
+    maxWidth: 320,
+    color: '#D7E9DE',
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 9,
+  },
+  heroFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 17,
+  },
+  heroDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#A6E5B8',
+    marginRight: 7,
+  },
+  heroFooterText: {
+    color: '#E8F4EB',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  heroDecoration: {
+    position: 'absolute',
+    right: 12,
+    bottom: -34,
+    color: 'rgba(255,255,255,0.08)',
+    fontSize: 145,
+    fontWeight: '300',
+  },
+  searchContainer: {
+    minHeight: 48,
+    borderWidth: 1,
+    borderRadius: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 13,
+  },
+  searchIcon: {
+    color: '#176B4A',
+    fontSize: 25,
+    marginRight: 9,
+  },
+  searchInput: {
+    flex: 1,
+    paddingVertical: 11,
+    fontSize: 13,
+  },
+  clearSearch: {
+    fontSize: 23,
+    paddingHorizontal: 4,
+  },
+  categoryList: {
+    gap: 8,
+    paddingTop: 13,
+    paddingBottom: 21,
+  },
+  categoryChip: {
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  categoryChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  sectionHeading: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    marginBottom: 13,
+  },
+  sectionTitleCopy: {
+    flex: 1,
+  },
+  sectionEyebrow: {
+    fontSize: 9,
+    letterSpacing: 1,
+    fontWeight: '800',
+    marginBottom: 3,
+  },
+  sectionTitle: {
+    fontSize: 21,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  resultCount: {
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginLeft: 10,
+  },
+  resultCountText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  itemSeparator: {
+    height: 12,
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 36,
+    paddingHorizontal: 22,
+  },
+  emptyIcon: {
+    fontSize: 35,
+    marginBottom: 10,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  emptyDescription: {
+    textAlign: 'center',
+    fontSize: 13,
+    marginTop: 5,
+  },
+  distanceNote: {
+    fontSize: 10,
+    lineHeight: 15,
+    textAlign: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 16,
   },
 });

@@ -32,6 +32,13 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
+      ],
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Izinkan NyamBagi mengakses lokasi saat aplikasi digunakan untuk menemukan makanan surplus terdekat."
+        }
       ]
     ],
     "experiments": {

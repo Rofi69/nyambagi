@@ -16,6 +16,34 @@ This is an [Expo](https://expo.dev) project created with [`create-expo-app`](htt
    npx expo start
    ```
 
+## Architecture and session security
+
+- Shared authentication state lives in the typed Zustand store at `src/stores/auth-store.ts`.
+- Session credentials are persisted with `expo-secure-store` through `src/services/secure-session.ts`; the API rejects web usage instead of falling back to unencrypted storage.
+- The store exposes hydration status and errors, and its async save/clear actions propagate storage failures.
+- Shared domain contracts are exported from `src/types/index.ts`: `FoodItem` and `Coordinates` are the baseline shape for food listings and map integration. `expiresAt` is an ISO-8601 timestamp; `location` contains decimal-degree latitude and longitude.
+- The home inventory screen uses `src/constants/mock-food-items.ts` demo entries. Search and category filters are local; after location permission is granted on the map screen, distances are calculated with Haversine and listings are sorted nearest-first.
+- The map screen starts foreground location tracking only while focused. It shares the latest coordinates with the inventory and stores a manually requested location snapshot in SecureStore; distribution-point cache data is stored in the app's document directory. Web uses demo distances because native GPS tracking and `react-native-maps` are unavailable there.
+
+## Validation and Android builds
+
+The GitHub Actions workflow runs lint and TypeScript checks for pushes and pull requests:
+
+```bash
+npx expo lint
+npx tsc --noEmit
+```
+
+EAS Build profiles are defined in `eas.json`. After linking the project to an Expo account, create an installable preview APK with:
+
+```bash
+npx eas-cli@latest build --platform android --profile preview
+```
+
+The `production` profile creates an Android App Bundle for store distribution.
+
+Expo Go can preview the map without a project API key. For standalone Android builds, set `GOOGLE_MAPS_API_KEY` in the build environment to enable the `react-native-maps` Google Maps config plugin. Restrict that key to the app's Android package and signing certificate.
+
 In the output, you'll find options to open the app in a
 
 - [development build](https://docs.expo.dev/develop/development-builds/introduction/)
