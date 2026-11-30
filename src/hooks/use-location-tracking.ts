@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import type { Subscription as RxSubscription } from 'rxjs';
 
@@ -55,8 +54,10 @@ export function useLocationTracking(
   const trackingModeRef = useRef<TrackingMode>(initialMode);
   const currentIntervalRef = useRef(currentInterval);
 
-  trackingModeRef.current = trackingMode;
-  currentIntervalRef.current = currentInterval;
+  useEffect(() => {
+    trackingModeRef.current = trackingMode;
+    currentIntervalRef.current = currentInterval;
+  }, [trackingMode, currentInterval]);
 
   /**
    * Meminta izin runtime lokasi perangkat.
@@ -237,17 +238,6 @@ export function useLocationTracking(
       }
     };
   }, [startWatcherWithInterval]);
-
-  /**
-   * Inisialisasi otomatis saat hook dipasang pertama kali.
-   */
-  useEffect(() => {
-    startTracking();
-
-    return () => {
-      stopTracking();
-    };
-  }, [startTracking, stopTracking]);
 
   return {
     location,

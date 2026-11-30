@@ -34,7 +34,6 @@ export default function MapScreen() {
     location,
     error,
     isTracking,
-    permissionStatus,
     trackingMode,
     currentInterval,
     setTrackingMode,
