@@ -15,10 +15,10 @@ import { StatusBar } from 'expo-status-bar';
 import { Link } from 'expo-router';
 
 import { FoodItemCard } from '@/components/food-item-card';
-import { MOCK_FOOD_LISTINGS } from '@/constants/mock-food-items';
 import { useTheme } from '@/hooks/use-theme';
 import { calculateHaversineDistance } from '@/utils/spatial/haversine';
 import { useLocationStore } from '@/stores/location-store';
+import { useInventoryStore } from '@/stores/inventory-store';
 import type { FoodCategory, FoodListing } from '@/types/food-listing';
 
 type CategoryFilter = 'Semua' | FoodCategory;
@@ -64,13 +64,14 @@ const CategoryChip = memo(function CategoryChip({
 export default function HomeScreen() {
   const theme = useTheme();
   const recipientCoordinates = useLocationStore((state) => state.coordinates);
+  const inventoryItems = useInventoryStore((state) => state.items);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('Semua');
 
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase('id-ID');
 
-    return MOCK_FOOD_LISTINGS.filter((item) => {
+    return inventoryItems.filter((item) => {
       const matchesCategory =
         selectedCategory === 'Semua' || item.category === selectedCategory;
       const matchesSearch =
@@ -88,7 +89,7 @@ export default function HomeScreen() {
           : item.distanceKm,
       }))
       .sort((first, second) => first.distanceKm - second.distanceKm);
-  }, [recipientCoordinates, searchQuery, selectedCategory]);
+  }, [inventoryItems, recipientCoordinates, searchQuery, selectedCategory]);
 
   const handleSearchChange = useCallback((value: string) => {
     setSearchQuery(value);

@@ -19,8 +19,9 @@ This is an [Expo](https://expo.dev) project created with [`create-expo-app`](htt
 ## Architecture and session security
 
 - Shared authentication state lives in the typed Zustand store at `src/stores/auth-store.ts`.
-- Session credentials are persisted with `expo-secure-store` through `src/services/secure-session.ts`; the API rejects web usage instead of falling back to unencrypted storage.
+- Session credentials and recipient NIK are persisted with `expo-secure-store` through the native-only `src/services/secure-storage.ts` wrapper and `src/stores/auth-store.ts`; web usage is rejected instead of falling back to unencrypted storage.
 - The store exposes hydration status and errors, and its async save/clear actions propagate storage failures.
+- Inventory listings use Zustand `persist` with AsyncStorage, so local inventory remains available offline; sensitive credentials and NIK are excluded from this unencrypted cache.
 - Shared domain contracts are exported from `src/types/index.ts`: `FoodItem` and `Coordinates` are the baseline shape for food listings and map integration. `expiresAt` is an ISO-8601 timestamp; `location` contains decimal-degree latitude and longitude.
 - The home inventory screen uses `src/constants/mock-food-items.ts` demo entries. Search and category filters are local; after location permission is granted on the map screen, distances are calculated with Haversine and listings are sorted nearest-first.
 - The map screen starts foreground location tracking only while focused. It shares the latest coordinates with the inventory and stores a manually requested location snapshot in SecureStore; distribution-point cache data is stored in the app's document directory. Web uses demo distances because native GPS tracking and `react-native-maps` are unavailable there.

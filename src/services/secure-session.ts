@@ -1,15 +1,10 @@
-import * as SecureStore from 'expo-secure-store';
-import { Platform } from 'react-native';
-
+import {
+  getSecureItem,
+  SECURE_STORAGE_KEYS,
+  setSecureItem,
+  deleteSecureItem,
+} from '@/services/secure-storage';
 import type { AuthSession } from '@/types/auth';
-
-const SESSION_STORAGE_KEY = 'nyambagi.auth.session';
-
-function assertSecureStorageSupported() {
-  if (Platform.OS === 'web') {
-    throw new Error('Secure session storage is only supported on native platforms.');
-  }
-}
 
 function isAuthSession(value: unknown): value is AuthSession {
   if (typeof value !== 'object' || value === null || !('accessToken' in value)) {
@@ -26,9 +21,7 @@ function isAuthSession(value: unknown): value is AuthSession {
 }
 
 export async function readSecureSession(): Promise<AuthSession | null> {
-  assertSecureStorageSupported();
-
-  const storedSession = await SecureStore.getItemAsync(SESSION_STORAGE_KEY);
+  const storedSession = await getSecureItem(SECURE_STORAGE_KEYS.authSession);
   if (storedSession === null) {
     return null;
   }
@@ -48,16 +41,13 @@ export async function readSecureSession(): Promise<AuthSession | null> {
 }
 
 export async function writeSecureSession(session: AuthSession): Promise<void> {
-  assertSecureStorageSupported();
-
   if (!isAuthSession(session)) {
     throw new TypeError('An authentication session with a non-empty access token is required.');
   }
 
-  await SecureStore.setItemAsync(SESSION_STORAGE_KEY, JSON.stringify(session));
+  await setSecureItem(SECURE_STORAGE_KEYS.authSession, JSON.stringify(session));
 }
 
 export async function removeSecureSession(): Promise<void> {
-  assertSecureStorageSupported();
-  await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
+  await deleteSecureItem(SECURE_STORAGE_KEYS.authSession);
 }
