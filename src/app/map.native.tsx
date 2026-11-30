@@ -117,7 +117,7 @@ export default function MapScreen() {
       return;
     }
     try {
-      const success = await SpatialStorageService.saveLocationSnapshot(location);
+      const success = await SpatialStorageService.saveLocationLog(location);
       setSaveStatusMessage(
         success
           ? 'Lokasi terakhir disimpan dengan aman.'

@@ -1,8 +1,9 @@
-import type { Coordinates } from '@/types/coordinates';
+export interface Coordinates {
+  latitude: number;
+  longitude: number;
+}
 
-export type { Coordinates } from '@/types/coordinates';
-
-export interface UserLocation extends Coordinates {
+export interface UserLocation {
   latitude: number;
   longitude: number;
   accuracy: number | null;

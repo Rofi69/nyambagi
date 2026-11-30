@@ -17,7 +17,18 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION"
+      ],
+      "config": {
+        "googleMaps": {
+          "apiKey": ""
+        }
+      }
     },
     "web": {
       "output": "static",
@@ -37,7 +48,9 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Izinkan NyamBagi mengakses lokasi saat aplikasi digunakan untuk menemukan makanan surplus terdekat."
+          "locationAlwaysAndWhenInUsePermission": "Izinkan NyamBagi mengakses lokasi Anda untuk menemukan makanan surplus terdekat.",
+          "locationWhenInUsePermission": "Izinkan NyamBagi mengakses lokasi saat aplikasi digunakan untuk menemukan makanan surplus terdekat.",
+          "isAndroidForegroundServiceEnabled": true
         }
       ]
     ],

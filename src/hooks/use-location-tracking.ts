@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import type { Subscription as RxSubscription } from 'rxjs';
 
@@ -12,7 +13,6 @@ import {
   calculateAdaptiveInterval,
   TRACKING_PROFILES,
 } from '@/services/location/tracking-config';
-import { useLocationStore } from '@/stores/location-store';
 
 export interface UseLocationTrackingResult {
   location: UserLocation | null;
@@ -54,14 +54,9 @@ export function useLocationTracking(
   const rxSubscriptionRef = useRef<RxSubscription | null>(null);
   const trackingModeRef = useRef<TrackingMode>(initialMode);
   const currentIntervalRef = useRef(currentInterval);
-  const permissionStatusRef = useRef(permissionStatus);
-  const setSharedCoordinates = useLocationStore((state) => state.setCoordinates);
 
-  useEffect(() => {
-    trackingModeRef.current = trackingMode;
-    currentIntervalRef.current = currentInterval;
-    permissionStatusRef.current = permissionStatus;
-  }, [trackingMode, currentInterval, permissionStatus]);
+  trackingModeRef.current = trackingMode;
+  currentIntervalRef.current = currentInterval;
 
   /**
    * Meminta izin runtime lokasi perangkat.
@@ -140,7 +135,7 @@ export function useLocationTracking(
    */
   const startTracking = useCallback(async () => {
     setError(null);
-    let hasPerm = permissionStatusRef.current === 'granted';
+    let hasPerm = permissionStatus === 'granted';
 
     if (!hasPerm) {
       hasPerm = await requestPermission();
@@ -167,14 +162,14 @@ export function useLocationTracking(
       const msg = err instanceof Error ? err.message : 'Gagal mendapatkan lokasi awal.';
       setError(msg);
     }
-  }, [requestPermission, startWatcherWithInterval]);
+  }, [permissionStatus, requestPermission, startWatcherWithInterval]);
 
   /**
    * Mengambil posisi saat ini secara manual.
    */
   const refreshLocation = useCallback(async () => {
     try {
-      let hasPerm = permissionStatusRef.current === 'granted';
+      let hasPerm = permissionStatus === 'granted';
       if (!hasPerm) {
         hasPerm = await requestPermission();
         if (!hasPerm) return;
@@ -187,7 +182,7 @@ export function useLocationTracking(
       const msg = err instanceof Error ? err.message : 'Gagal memperbarui lokasi.';
       setError(msg);
     }
-  }, [requestPermission]);
+  }, [permissionStatus, requestPermission]);
 
   /**
    * Mengubah mode tracking secara dinamis.
@@ -215,10 +210,6 @@ export function useLocationTracking(
   useEffect(() => {
     rxSubscriptionRef.current = locationStream.location$.subscribe((cleanedLoc) => {
       setLocation(cleanedLoc);
-      setSharedCoordinates({
-        latitude: cleanedLoc.latitude,
-        longitude: cleanedLoc.longitude,
-      });
 
       // Logika Adaptif: Jika dalam mode 'adaptive', periksa kecepatan dan recalibrate interval
       if (trackingModeRef.current === 'adaptive' && locationWatcherRef.current) {
@@ -245,7 +236,18 @@ export function useLocationTracking(
         rxSubscriptionRef.current = null;
       }
     };
-  }, [setSharedCoordinates, startWatcherWithInterval]);
+  }, [startWatcherWithInterval]);
+
+  /**
+   * Inisialisasi otomatis saat hook dipasang pertama kali.
+   */
+  useEffect(() => {
+    startTracking();
+
+    return () => {
+      stopTracking();
+    };
+  }, [startTracking, stopTracking]);
 
   return {
     location,
