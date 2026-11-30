@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useState, memo } from 'react';
+import { useCallback, useState, memo } from 'react';
 import {
   FlatList,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,13 +16,13 @@ import { StatusBar } from 'expo-status-bar';
 import { Link } from 'expo-router';
 
 import { FoodItemCard } from '@/components/food-item-card';
+import { JITPermissionModal } from '@/components/ui/jit-permission-modal';
+import { OfflineStatusBanner } from '@/components/ui/offline-status-banner';
+import { useOfflineFoodListings, type CategoryFilter } from '@/hooks/use-offline-food-listings';
+import { useJustInTimePermission } from '@/hooks/use-just-in-time-permission';
 import { useTheme } from '@/hooks/use-theme';
-import { calculateHaversineDistance } from '@/utils/spatial/haversine';
 import { useLocationStore } from '@/stores/location-store';
-import { useInventoryStore } from '@/stores/inventory-store';
-import type { FoodCategory, FoodListing } from '@/types/food-listing';
-
-type CategoryFilter = 'Semua' | FoodCategory;
+import type { FoodListing } from '@/types/food-listing';
 
 const CATEGORY_FILTERS: CategoryFilter[] = [
   'Semua',
@@ -64,33 +65,21 @@ const CategoryChip = memo(function CategoryChip({
 export default function HomeScreen() {
   const theme = useTheme();
   const recipientCoordinates = useLocationStore((state) => state.coordinates);
-  const inventoryItems = useInventoryStore((state) => state.items);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('Semua');
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const filteredItems = useMemo(() => {
-    const query = searchQuery.trim().toLocaleLowerCase('id-ID');
+  // ── Offline-First Data ───────────────────────────────────────────────────
+  const { filteredItems, offlineState, refresh } = useOfflineFoodListings({
+    recipientCoordinates,
+    searchQuery,
+    selectedCategory,
+  });
 
-    return inventoryItems.filter((item) => {
-      const matchesCategory =
-        selectedCategory === 'Semua' || item.category === selectedCategory;
-      const matchesSearch =
-        query.length === 0 ||
-        `${item.name} ${item.description} ${item.donorName}`
-          .toLocaleLowerCase('id-ID')
-          .includes(query);
+  // ── JIT Permission: Lokasi ───────────────────────────────────────────────
+  const locationPermission = useJustInTimePermission('location');
 
-      return matchesCategory && matchesSearch;
-    })
-      .map((item) => ({
-        ...item,
-        distanceKm: recipientCoordinates
-          ? calculateHaversineDistance(recipientCoordinates, item.location) / 1000
-          : item.distanceKm,
-      }))
-      .sort((first, second) => first.distanceKm - second.distanceKm);
-  }, [inventoryItems, recipientCoordinates, searchQuery, selectedCategory]);
-
+  // ── Handlers (semua useCallback agar referensi stabil → 60 FPS mandate) ──
   const handleSearchChange = useCallback((value: string) => {
     setSearchQuery(value);
   }, []);
@@ -99,12 +88,23 @@ export default function HomeScreen() {
     setSelectedCategory(category);
   }, []);
 
+  const handleRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [refresh]);
+
   const renderFoodItem = useCallback(
     ({ item }: ListRenderItemInfo<FoodListing>) => <FoodItemCard item={item} />,
     []
   );
 
   const keyExtractor = useCallback((item: FoodListing) => item.id, []);
+
+
 
   const listHeader = (
     <View>
@@ -194,6 +194,12 @@ export default function HomeScreen() {
         ))}
       </ScrollView>
 
+      <OfflineStatusBanner
+        source={offlineState.source}
+        cachedAt={offlineState.cachedAt}
+        isStale={offlineState.isStale}
+      />
+
       <View style={styles.sectionHeading}>
         <View style={styles.sectionTitleCopy}>
           <Text style={[styles.sectionEyebrow, { color: '#176B4A' }]}>TEMUKAN DI SEKITAR</Text>
@@ -221,6 +227,17 @@ export default function HomeScreen() {
       edges={['top', 'left', 'right']}
       style={[styles.safeArea, { backgroundColor: theme.background }]}>
       <StatusBar style={theme.background === '#000000' ? 'light' : 'dark'} />
+
+      {/* Modal rationale JIT Permission Lokasi */}
+      <JITPermissionModal
+        visible={locationPermission.showRationale}
+        title={locationPermission.info?.rationaleTitle ?? 'Izin Lokasi'}
+        message={locationPermission.info?.rationaleMessage ?? ''}
+        domain="location"
+        onConfirm={locationPermission.confirmRationaleAndRequest}
+        onDismiss={locationPermission.dismissRationale}
+      />
+
       <FlatList
         contentContainerStyle={styles.listContent}
         data={filteredItems}
@@ -236,10 +253,18 @@ export default function HomeScreen() {
             </Text>
           </View>
         }
-        ListFooterComponent={filteredItems.length > 0 ? listFooter : null}
+        ListFooterComponent={filteredItems.length > 0 ? listFooter : undefined}
         ListHeaderComponent={listHeader}
         maxToRenderPerBatch={4}
         keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={handleRefresh}
+            tintColor="#176B4A"
+            colors={['#176B4A']}
+          />
+        }
         removeClippedSubviews={Platform.OS === 'android'}
         renderItem={renderFoodItem}
         showsVerticalScrollIndicator={false}
