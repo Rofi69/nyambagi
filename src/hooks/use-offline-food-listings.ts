@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { MOCK_FOOD_LISTINGS } from '@/constants/mock-food-items';
-import { offlineFoodPipeline, type OfflineFoodState } from '@/services/storage/offline-food-pipeline';
+import { realtimeFoodStream } from '@/services/realtime/realtime-food-stream';
+import {
+  offlineFoodPipeline,
+  type FoodCategoryFilter,
+  type OfflineFoodState,
+} from '@/services/storage/offline-food-pipeline';
+import { useInventoryStore } from '@/stores/inventory-store';
+import { useNetworkStore } from '@/stores/network-store';
 import type { Coordinates } from '@/types/coordinates';
-import type { FoodCategory, FoodListing } from '@/types/food-listing';
+import type { FoodListing } from '@/types/food-listing';
 import { calculateHaversineDistance } from '@/utils/spatial/haversine';
 
-export type CategoryFilter = 'Semua' | FoodCategory;
+export type CategoryFilter = FoodCategoryFilter;
 
 interface UseOfflineFoodListingsOptions {
   recipientCoordinates: Coordinates | null;
@@ -17,16 +24,17 @@ interface UseOfflineFoodListingsOptions {
 interface UseOfflineFoodListingsResult {
   filteredItems: FoodListing[];
   offlineState: OfflineFoodState;
-  /** Memaksa reload dari sandbox cache (mis. saat pull-to-refresh). */
+  /** Memaksa reload data dan menyimpan ulang ke sandbox cache (pull-to-refresh / retry). */
   refresh: () => Promise<void>;
 }
 
 /**
  * Hook optimized untuk daftar makanan offline-first.
  *
- * - Subscribe ke RxJS pipeline (`offlineFoodPipeline`) tanpa re-mount.
- * - `useMemo` pada filter+sort agar tidak re-komputasi saat state tidak relevan berubah.
- * - `useCallback` pada `refresh` agar referensi stabil (tidak memicu re-render FlatList).
+ * - Menghubungkan `searchQuery` & `selectedCategory` ke RxJS search pipeline (`offlineFoodPipeline`).
+ * - Subscribe ke `realtimeFoodStream` dan meneruskan event ke `useInventoryStore` / `useNetworkStore`.
+ * - Seluruh subscription RxJS dibersihkan via `unsubscribe()` pada cleanup effect.
+ * - `useMemo` pada jarak Haversine + sort dan `useCallback` pada `refresh` (60 FPS Mandate).
  *
  * Peran Anggota 2: Optimasi Render (React.memo, useMemo, useCallback) & 16-ms Mandate.
  */
@@ -41,66 +49,135 @@ export function useOfflineFoodListings({
     cachedAt: null,
     isStale: false,
   });
+  const [pipelineItems, setPipelineItems] = useState<FoodListing[]>([]);
+
+  // Sinkronkan filter pencarian & kategori ke RxJS search pipeline.
+  useEffect(() => {
+    offlineFoodPipeline.setSearchQuery(searchQuery);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    offlineFoodPipeline.setSelectedCategory(selectedCategory);
+  }, [selectedCategory]);
 
   // Hydrate dari sandbox cache saat mount, lalu seed data mock jika cache kosong,
-  // kemudian subscribe ke stream RxJS secara reaktif.
+  // serta subscribe ke state pipeline, hasil pencarian RxJS, dan stream realtime.
   useEffect(() => {
     let active = true;
 
-    void offlineFoodPipeline.hydrateFromSandbox().then((state) => {
-      if (!active) return;
-      // Jika cache kosong, seed dari mock (representasi data live)
-      if (state.source === 'empty') {
-        offlineFoodPipeline.publishLiveListings(MOCK_FOOD_LISTINGS).catch(() => {
-          // ignore — pipeline akan tetap memakai data lama
-        });
-      }
-    });
-
-    const sub = offlineFoodPipeline.foodState$.subscribe((state) => {
+    const foodStateSub = offlineFoodPipeline.foodState$.subscribe((state) => {
       if (active) {
         setOfflineState(state);
       }
     });
 
+    const filteredSub = offlineFoodPipeline.filteredListings$.subscribe((items) => {
+      if (active) {
+        setPipelineItems(items);
+      }
+    });
+
+    const realtimeSub = realtimeFoodStream.events$.subscribe((event) => {
+      if (!active) return;
+
+      const inventoryStore = useInventoryStore.getState();
+      const networkStore = useNetworkStore.getState();
+
+      switch (event.type) {
+        case 'UPSERT_LISTING':
+          inventoryStore.upsertListing(event.payload);
+          networkStore.markSynced(event.timestamp);
+          void offlineFoodPipeline.upsertListing(event.payload).catch((error) => {
+            if (!active) return;
+            networkStore.setSyncError(
+              error instanceof Error ? error.message : 'Gagal memperbarui cache makanan.'
+            );
+          });
+          break;
+        case 'REMOVE_LISTING':
+          inventoryStore.removeListing(event.payload.id);
+          networkStore.markSynced(event.timestamp);
+          void offlineFoodPipeline.removeListing(event.payload.id).catch((error) => {
+            if (!active) return;
+            networkStore.setSyncError(
+              error instanceof Error ? error.message : 'Gagal menghapus data dari cache.'
+            );
+          });
+          break;
+        case 'SYNC_STATUS':
+          networkStore.setOnline(event.payload.isOnline);
+          if (event.payload.error) {
+            networkStore.setSyncError(event.payload.error);
+          } else if (event.payload.isOnline) {
+            networkStore.markSynced(event.timestamp);
+          } else {
+            networkStore.resetSyncState();
+          }
+          break;
+      }
+    });
+
+    void offlineFoodPipeline
+      .hydrateFromSandbox()
+      .then(async (state) => {
+        if (!active) return;
+        if (state.source === 'empty') {
+          await offlineFoodPipeline.publishLiveListings(MOCK_FOOD_LISTINGS);
+          if (!active) return;
+          useInventoryStore.getState().replaceInventory(MOCK_FOOD_LISTINGS);
+          useNetworkStore.getState().markSynced();
+        } else {
+          useInventoryStore.getState().replaceInventory(state.listings);
+        }
+      })
+      .catch((error) => {
+        if (!active) return;
+        useNetworkStore.getState().setOnline(false);
+        useNetworkStore
+          .getState()
+          .setSyncError(
+            error instanceof Error ? error.message : 'Gagal memuat data makanan offline.'
+          );
+      });
+
     return () => {
       active = false;
-      sub.unsubscribe();
+      foodStateSub.unsubscribe();
+      filteredSub.unsubscribe();
+      realtimeSub.unsubscribe();
     };
   }, []);
 
   /**
-   * Filter + sort dilakukan lewat useMemo:
-   * hanya re-komputasi saat listings, koordinat, query, atau kategori berubah.
-   * Mencegah kerja CPU redundan di dalam render cycle (16-ms Mandate).
+   * Kalkulasi jarak Haversine + pengurutan dilakukan lewat useMemo:
+   * filtering kategori & query sudah diproses oleh RxJS search pipeline.
    */
   const filteredItems = useMemo<FoodListing[]>(() => {
-    const query = searchQuery.toLowerCase().trim();
-
-    const withDistance = offlineState.listings.map((item) => {
+    const withDistance = pipelineItems.map((item) => {
       const distanceKm = recipientCoordinates
         ? calculateHaversineDistance(recipientCoordinates, item.location)
         : item.distanceKm;
       return { ...item, distanceKm };
     });
 
-    return withDistance
-      .filter((item) => {
-        const matchesCategory =
-          selectedCategory === 'Semua' || item.category === selectedCategory;
-        const matchesQuery =
-          !query ||
-          item.name.toLowerCase().includes(query) ||
-          item.description.toLowerCase().includes(query) ||
-          item.donorName.toLowerCase().includes(query);
-        return matchesCategory && matchesQuery;
-      })
-      .sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [offlineState.listings, recipientCoordinates, searchQuery, selectedCategory]);
+    return withDistance.sort((a, b) => a.distanceKm - b.distanceKm);
+  }, [pipelineItems, recipientCoordinates]);
 
   const refresh = useCallback(async () => {
-    // Re-seed dari mock (dalam skenario nyata: fetch dari API kemudian publishLiveListings)
-    await offlineFoodPipeline.publishLiveListings(MOCK_FOOD_LISTINGS);
+    const networkStore = useNetworkStore.getState();
+    networkStore.setSyncing();
+    try {
+      // Dalam skenario produksi: fetch API lalu publishLiveListings + update store.
+      await offlineFoodPipeline.publishLiveListings(MOCK_FOOD_LISTINGS);
+      useInventoryStore.getState().replaceInventory(MOCK_FOOD_LISTINGS);
+      networkStore.markSynced();
+    } catch (error) {
+      networkStore.setOnline(false);
+      networkStore.setSyncError(
+        error instanceof Error ? error.message : 'Gagal menyinkronkan data makanan.'
+      );
+      await offlineFoodPipeline.hydrateFromSandbox();
+    }
   }, []);
 
   return { filteredItems, offlineState, refresh };

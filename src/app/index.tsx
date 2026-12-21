@@ -1,4 +1,4 @@
-import { useCallback, useState, memo } from 'react';
+import { useCallback, useRef, useState, memo } from 'react';
 import {
   FlatList,
   Platform,
@@ -22,6 +22,7 @@ import { useOfflineFoodListings, type CategoryFilter } from '@/hooks/use-offline
 import { useJustInTimePermission } from '@/hooks/use-just-in-time-permission';
 import { useTheme } from '@/hooks/use-theme';
 import { useLocationStore } from '@/stores/location-store';
+import { useNetworkStore } from '@/stores/network-store';
 import type { FoodListing } from '@/types/food-listing';
 
 const CATEGORY_FILTERS: CategoryFilter[] = [
@@ -65,9 +66,12 @@ const CategoryChip = memo(function CategoryChip({
 export default function HomeScreen() {
   const theme = useTheme();
   const recipientCoordinates = useLocationStore((state) => state.coordinates);
+  const isOnline = useNetworkStore((state) => state.isOnline);
+  const syncError = useNetworkStore((state) => state.syncError);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('Semua');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const isRefreshingRef = useRef(false);
 
   // ── Offline-First Data ───────────────────────────────────────────────────
   const { filteredItems, offlineState, refresh } = useOfflineFoodListings({
@@ -89,13 +93,22 @@ export default function HomeScreen() {
   }, []);
 
   const handleRefresh = useCallback(async () => {
+    if (isRefreshingRef.current) return;
+    isRefreshingRef.current = true;
     setIsRefreshing(true);
     try {
       await refresh();
     } finally {
+      isRefreshingRef.current = false;
       setIsRefreshing(false);
     }
   }, [refresh]);
+
+  const bannerSource = isOnline
+    ? offlineState.source
+    : offlineState.source === 'empty'
+      ? 'empty'
+      : 'sandbox-cache';
 
   const renderFoodItem = useCallback(
     ({ item }: ListRenderItemInfo<FoodListing>) => <FoodItemCard item={item} />,
@@ -195,9 +208,11 @@ export default function HomeScreen() {
       </ScrollView>
 
       <OfflineStatusBanner
-        source={offlineState.source}
+        source={bannerSource}
         cachedAt={offlineState.cachedAt}
         isStale={offlineState.isStale}
+        syncError={syncError}
+        onRetry={handleRefresh}
       />
 
       <View style={styles.sectionHeading}>
