@@ -1,4 +1,6 @@
-import type { NyambagiPOI } from '../types/location';
+import type { NyambagiCategory, NyambagiPOI } from '../types/location';
+
+export type POICategoryFilter = 'all' | NyambagiCategory;
 
 /**
  * Data mock titik distribusi bantuan Nyambagi untuk pengujian spasial & visualisasi Custom Markers.
@@ -115,3 +117,25 @@ export const CATEGORY_METADATA: Record<
     iconSymbol: 'tshirt.fill',
   },
 };
+
+export const POI_CATEGORY_OPTIONS: { key: POICategoryFilter; label: string }[] = [
+  { key: 'all', label: 'Semua' },
+  { key: 'posko_utama', label: CATEGORY_METADATA.posko_utama.label },
+  { key: 'makanan_siap_saji', label: 'Makanan' },
+  { key: 'sembako', label: CATEGORY_METADATA.sembako.label },
+  { key: 'medis', label: 'Medis' },
+  { key: 'pakaian', label: 'Pakaian' },
+];
+
+/**
+ * Menyaring daftar titik distribusi NyamBagi berdasarkan kategori yang dipilih.
+ */
+export function filterPoisByCategory(
+  pois: NyambagiPOI[],
+  category: POICategoryFilter
+): NyambagiPOI[] {
+  if (category === 'all') {
+    return pois;
+  }
+  return pois.filter((poi) => poi.category === category);
+}
