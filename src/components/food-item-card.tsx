@@ -1,8 +1,9 @@
-import { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback } from 'react';
+import { type StyleProp, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { AnimatedPressable } from '@/components/ui/animated-pressable';
 import { useTheme } from '@/hooks/use-theme';
 import type { FoodListing } from '@/types/food-listing';
 
@@ -13,13 +14,31 @@ function formatExpiry(expiresAt: string) {
   });
 }
 
-export const FoodItemCard = memo(function FoodItemCard({ item }: { item: FoodListing }) {
+export interface FoodItemCardProps {
+  item: FoodListing;
+  onPress?: (item: FoodListing) => void;
+  style?: StyleProp<ViewStyle>;
+}
+
+export const FoodItemCard = memo(function FoodItemCard({
+  item,
+  onPress,
+  style,
+}: FoodItemCardProps) {
   const theme = useTheme();
 
+  const handlePress = useCallback(() => {
+    onPress?.(item);
+  }, [item, onPress]);
+
   return (
-    <ThemedView
+    <AnimatedPressable
       accessibilityLabel={`${item.name}, ${item.quantity} ${item.unit}, ${item.distanceKm.toLocaleString('id-ID')} kilometer dari penerima`}
-      style={[styles.card, { borderColor: theme.backgroundSelected }]}>
+      accessibilityRole={onPress ? 'button' : undefined}
+      containerStyle={style}
+      onPress={onPress ? handlePress : undefined}
+      pressScale={0.97}>
+      <ThemedView style={[styles.card, { borderColor: theme.backgroundSelected }]}>
       <View style={[styles.illustration, { backgroundColor: item.illustrationColor }]}>
         <Text style={styles.illustrationEmoji}>{item.illustration}</Text>
         <View style={styles.availableMark}>
@@ -75,7 +94,8 @@ export const FoodItemCard = memo(function FoodItemCard({ item }: { item: FoodLis
           </View>
         </View>
       </View>
-    </ThemedView>
+      </ThemedView>
+    </AnimatedPressable>
   );
 });
 

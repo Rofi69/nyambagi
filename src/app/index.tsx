@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState, memo } from 'react';
+import { useCallback, useMemo, useRef, useState, memo } from 'react';
 import {
   FlatList,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   RefreshControl,
@@ -9,6 +10,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type ListRenderItemInfo,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,6 +20,7 @@ import { Link } from 'expo-router';
 import { FoodItemCard } from '@/components/food-item-card';
 import { JITPermissionModal } from '@/components/ui/jit-permission-modal';
 import { OfflineStatusBanner } from '@/components/ui/offline-status-banner';
+import { FoodCardSkeleton } from '@/components/ui/skeleton-loader';
 import { useOfflineFoodListings, type CategoryFilter } from '@/hooks/use-offline-food-listings';
 import { useJustInTimePermission } from '@/hooks/use-just-in-time-permission';
 import { useTheme } from '@/hooks/use-theme';
@@ -31,6 +34,8 @@ const CATEGORY_FILTERS: CategoryFilter[] = [
   'Roti & kue',
   'Buah & sayur',
 ];
+
+const SKELETON_ITEMS = ['skeleton-1', 'skeleton-2', 'skeleton-3', 'skeleton-4'] as const;
 
 const ItemSeparator = () => <View style={styles.itemSeparator} />;
 
@@ -65,6 +70,7 @@ const CategoryChip = memo(function CategoryChip({
 
 export default function HomeScreen() {
   const theme = useTheme();
+  const { width, height } = useWindowDimensions();
   const recipientCoordinates = useLocationStore((state) => state.coordinates);
   const isOnline = useNetworkStore((state) => state.isOnline);
   const syncError = useNetworkStore((state) => state.syncError);
@@ -72,6 +78,23 @@ export default function HomeScreen() {
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('Semua');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const isRefreshingRef = useRef(false);
+
+  // ── Responsive Layout (Flexbox portrait / landscape / tablet) ────────────
+  const layout = useMemo(() => {
+    const isLandscape = width > height;
+    const isMultiColumn = width >= 700 || (isLandscape && width >= 600);
+    const numColumns = isMultiColumn ? 2 : 1;
+    const horizontalPadding = isLandscape || width >= 600 ? 24 : 20;
+    const maxContentWidth = isMultiColumn ? 1040 : 760;
+
+    return {
+      isLandscape,
+      isMultiColumn,
+      numColumns,
+      horizontalPadding,
+      maxContentWidth,
+    };
+  }, [height, width]);
 
   // ── Offline-First Data ───────────────────────────────────────────────────
   const { filteredItems, offlineState, refresh } = useOfflineFoodListings({
@@ -110,9 +133,17 @@ export default function HomeScreen() {
       ? 'empty'
       : 'sandbox-cache';
 
+  const showSkeleton =
+    offlineState.source === 'empty' || (isRefreshing && filteredItems.length === 0);
+
   const renderFoodItem = useCallback(
-    ({ item }: ListRenderItemInfo<FoodListing>) => <FoodItemCard item={item} />,
-    []
+    ({ item }: ListRenderItemInfo<FoodListing>) => (
+      <FoodItemCard
+        item={item}
+        style={layout.isMultiColumn ? styles.gridCardItem : undefined}
+      />
+    ),
+    [layout.isMultiColumn]
   );
 
   const keyExtractor = useCallback((item: FoodListing) => item.id, []);
@@ -152,12 +183,16 @@ export default function HomeScreen() {
         </Pressable>
       </Link>
 
-      <View style={styles.heroCard}>
+      <View style={[styles.heroCard, layout.isLandscape && styles.heroCardLandscape]}>
         <View style={styles.heroBadge}>
           <Text style={styles.heroBadgeText}>♻  MAKANAN LAYAK, MANFAAT BERTAMBAH</Text>
         </View>
         <Text style={styles.heroTitle}>Selamatkan makanan.{"\n"}Bagikan kebaikan.</Text>
-        <Text style={styles.heroDescription}>
+        <Text
+          style={[
+            styles.heroDescription,
+            layout.isLandscape && styles.heroDescriptionLandscape,
+          ]}>
           Temukan surplus makanan dari mitra sekitar dan bantu makanan baik sampai ke penerima.
         </Text>
         <View style={styles.heroFooter}>
@@ -222,7 +257,7 @@ export default function HomeScreen() {
         </View>
         <View style={[styles.resultCount, { backgroundColor: theme.backgroundElement }]}>
           <Text style={[styles.resultCountText, { color: theme.text }]}>
-            {filteredItems.length} paket
+            {showSkeleton ? 'Memuat...' : `${filteredItems.length} paket`}
           </Text>
         </View>
       </View>
@@ -235,6 +270,29 @@ export default function HomeScreen() {
         ? 'Jarak dihitung dari posisi GPS terakhir dan daftar diurutkan dari yang terdekat.'
         : 'Jarak masih berupa contoh. Buka peta untuk meminta izin dan mengaktifkan lokasi penerima.'}
     </Text>
+  );
+
+  const listEmpty = showSkeleton ? (
+    <View
+      style={
+        layout.isMultiColumn ? styles.skeletonGrid : styles.skeletonList
+      }>
+      {SKELETON_ITEMS.map((skeletonId) => (
+        <View
+          key={skeletonId}
+          style={layout.isMultiColumn ? styles.skeletonGridItem : undefined}>
+          <FoodCardSkeleton />
+        </View>
+      ))}
+    </View>
+  ) : (
+    <View style={styles.emptyState}>
+      <Text style={styles.emptyIcon}>🥬</Text>
+      <Text style={[styles.emptyTitle, { color: theme.text }]}>Belum ada yang cocok</Text>
+      <Text style={[styles.emptyDescription, { color: theme.textSecondary }]}>
+        Coba kata kunci atau kategori lain.
+      </Text>
+    </View>
   );
 
   return (
@@ -253,44 +311,53 @@ export default function HomeScreen() {
         onDismiss={locationPermission.dismissRationale}
       />
 
-      <FlatList
-        contentContainerStyle={styles.listContent}
-        data={filteredItems}
-        initialNumToRender={4}
-        ItemSeparatorComponent={ItemSeparator}
-        keyExtractor={keyExtractor}
-        ListEmptyComponent={
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyIcon}>🥬</Text>
-            <Text style={[styles.emptyTitle, { color: theme.text }]}>Belum ada yang cocok</Text>
-            <Text style={[styles.emptyDescription, { color: theme.textSecondary }]}>
-              Coba kata kunci atau kategori lain.
-            </Text>
-          </View>
-        }
-        ListFooterComponent={filteredItems.length > 0 ? listFooter : undefined}
-        ListHeaderComponent={listHeader}
-        maxToRenderPerBatch={4}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={handleRefresh}
-            tintColor="#176B4A"
-            colors={['#176B4A']}
-          />
-        }
-        removeClippedSubviews={Platform.OS === 'android'}
-        renderItem={renderFoodItem}
-        showsVerticalScrollIndicator={false}
-        windowSize={5}
-      />
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.keyboardAvoider}>
+        <FlatList
+          key={layout.isMultiColumn ? 'food-grid-2' : 'food-list-1'}
+          columnWrapperStyle={layout.isMultiColumn ? styles.columnWrapper : undefined}
+          contentContainerStyle={[
+            styles.listContent,
+            {
+              maxWidth: layout.maxContentWidth,
+              paddingHorizontal: layout.horizontalPadding,
+            },
+          ]}
+          data={showSkeleton ? [] : filteredItems}
+          initialNumToRender={layout.isMultiColumn ? 6 : 4}
+          ItemSeparatorComponent={ItemSeparator}
+          keyExtractor={keyExtractor}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={listEmpty}
+          ListFooterComponent={!showSkeleton && filteredItems.length > 0 ? listFooter : undefined}
+          ListHeaderComponent={listHeader}
+          maxToRenderPerBatch={layout.isMultiColumn ? 6 : 4}
+          numColumns={layout.numColumns}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={handleRefresh}
+              tintColor="#176B4A"
+              colors={['#176B4A']}
+            />
+          }
+          removeClippedSubviews={Platform.OS === 'android'}
+          renderItem={renderFoodItem}
+          showsVerticalScrollIndicator={false}
+          windowSize={5}
+        />
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: {
+    flex: 1,
+  },
+  keyboardAvoider: {
     flex: 1,
   },
   listContent: {
@@ -300,6 +367,14 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: 20,
     paddingBottom: Platform.OS === 'web' ? 96 : 28,
+  },
+  columnWrapper: {
+    marginHorizontal: -6,
+  },
+  gridCardItem: {
+    flex: 1,
+    maxWidth: '50%',
+    paddingHorizontal: 6,
   },
   brandRow: {
     flexDirection: 'row',
@@ -375,6 +450,10 @@ const styles = StyleSheet.create({
     paddingVertical: 20,
     marginBottom: 17,
   },
+  heroCardLandscape: {
+    paddingVertical: 16,
+    marginBottom: 12,
+  },
   heroBadge: {
     alignSelf: 'flex-start',
     backgroundColor: 'rgba(255,255,255,0.13)',
@@ -402,6 +481,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     marginTop: 9,
+  },
+  heroDescriptionLandscape: {
+    maxWidth: 540,
   },
   heroFooter: {
     flexDirection: 'row',
@@ -496,6 +578,19 @@ const styles = StyleSheet.create({
   },
   itemSeparator: {
     height: 12,
+  },
+  skeletonList: {
+    gap: 12,
+  },
+  skeletonGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginHorizontal: -6,
+  },
+  skeletonGridItem: {
+    width: '50%',
+    paddingHorizontal: 6,
+    marginBottom: 12,
   },
   emptyState: {
     alignItems: 'center',

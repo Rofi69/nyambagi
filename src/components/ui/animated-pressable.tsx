@@ -1,7 +1,14 @@
 import { memo, useCallback } from 'react';
-import { Pressable, type PressableProps, StyleSheet } from 'react-native';
+import {
+  Pressable,
+  type PressableProps,
+  type StyleProp,
+  StyleSheet,
+  type ViewStyle,
+} from 'react-native';
 import Animated, {
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
@@ -10,10 +17,12 @@ import Animated, {
 const PRESS_SCALE = 0.95;
 const SPRING_CONFIG = { damping: 15, stiffness: 300, mass: 0.7 } as const;
 
-type AnimatedPressableProps = PressableProps & {
+export type AnimatedPressableProps = PressableProps & {
   children?: React.ReactNode;
   /** Override skala tekan (default 0.95). */
   pressScale?: number;
+  /** Gaya untuk wrapper Animated.View terluar (berguna untuk flex/width pada grid). */
+  containerStyle?: StyleProp<ViewStyle>;
 };
 
 /**
@@ -25,12 +34,14 @@ type AnimatedPressableProps = PressableProps & {
 export const AnimatedPressable = memo(function AnimatedPressable({
   children,
   style,
+  containerStyle,
   pressScale = PRESS_SCALE,
   onPressIn,
   onPressOut,
   ...rest
 }: AnimatedPressableProps) {
   const scale = useSharedValue(1);
+  const reduceMotion = useReducedMotion();
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
@@ -38,26 +49,33 @@ export const AnimatedPressable = memo(function AnimatedPressable({
 
   const handlePressIn = useCallback(
     (e: Parameters<NonNullable<PressableProps['onPressIn']>>[0]) => {
-      scale.value = withSpring(pressScale, SPRING_CONFIG);
+      if (!reduceMotion) {
+        scale.value = withSpring(pressScale, SPRING_CONFIG);
+      }
       onPressIn?.(e);
     },
-    [onPressIn, pressScale, scale]
+    [onPressIn, pressScale, reduceMotion, scale]
   );
 
   const handlePressOut = useCallback(
     (e: Parameters<NonNullable<PressableProps['onPressOut']>>[0]) => {
-      scale.value = withSpring(1, SPRING_CONFIG);
+      if (!reduceMotion) {
+        scale.value = withSpring(1, SPRING_CONFIG);
+      }
       onPressOut?.(e);
     },
-    [onPressOut, scale]
+    [onPressOut, reduceMotion, scale]
   );
 
   return (
-    <Animated.View style={[styles.wrapper, animatedStyle]}>
+    <Animated.View style={[styles.wrapper, animatedStyle, containerStyle]}>
       <Pressable
         onPressIn={handlePressIn}
         onPressOut={handlePressOut}
-        style={[styles.pressable, style]}
+        style={(state) => [
+          styles.pressable,
+          typeof style === 'function' ? style(state) : style,
+        ]}
         {...rest}>
         {children}
       </Pressable>
