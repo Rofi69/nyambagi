@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   checkJITPermission,
@@ -30,12 +30,26 @@ export function useJustInTimePermission(
   const [info, setInfo] = useState<JITPermissionInfo | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [showRationale, setShowRationale] = useState(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
-    void checkJITPermission(domain).then((res) => {
-      if (active) setInfo(res);
-    });
+    void checkJITPermission(domain)
+      .then((res) => {
+        if (active && isMountedRef.current) setInfo(res);
+      })
+      .catch((err: unknown) => {
+        if (active && isMountedRef.current) {
+          console.error('Gagal memeriksa status izin just-in-time.', err);
+        }
+      });
     return () => {
       active = false;
     };
@@ -46,9 +60,13 @@ export function useJustInTimePermission(
    * Jika belum granted, tampilkan rationale terlebih dahulu sebelum dialog OS.
    */
   const ensurePermission = useCallback(async (): Promise<boolean> => {
+    if (!isMountedRef.current) return false;
     setIsLoading(true);
     try {
       const current = await checkJITPermission(domain);
+      if (!isMountedRef.current) {
+        return current.status === 'granted';
+      }
       setInfo(current);
 
       if (current.status === 'granted') {
@@ -58,7 +76,9 @@ export function useJustInTimePermission(
       setShowRationale(true);
       return false;
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [domain]);
 
@@ -66,19 +86,27 @@ export function useJustInTimePermission(
    * Dipanggil saat pengguna menekan "Lanjutkan" pada modal rationale JIT.
    */
   const confirmRationaleAndRequest = useCallback(async (): Promise<boolean> => {
+    if (!isMountedRef.current) return false;
     setIsLoading(true);
     setShowRationale(false);
     try {
       const updated = await requestJITPermission(domain);
+      if (!isMountedRef.current) {
+        return updated.status === 'granted';
+      }
       setInfo(updated);
       return updated.status === 'granted';
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [domain]);
 
   const dismissRationale = useCallback(() => {
-    setShowRationale(false);
+    if (isMountedRef.current) {
+      setShowRationale(false);
+    }
   }, []);
 
   const openSettings = useCallback(async () => {

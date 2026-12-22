@@ -73,6 +73,8 @@ export default function MapScreen() {
   const [showGeofenceCircle, setShowGeofenceCircle] = useState<boolean>(true);
   const [showModeSelector, setShowModeSelector] = useState<boolean>(false);
   const [saveStatusMessage, setSaveStatusMessage] = useState<string | null>(null);
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
 
   useFocusEffect(
     useCallback(() => {
@@ -82,9 +84,17 @@ export default function MapScreen() {
   );
 
   useEffect(() => {
+    isMountedRef.current = true;
     void SpatialStorageService.cachePOIsLocally(NYAMBAGI_POIS).catch((err: unknown) => {
       console.error('Gagal menyimpan cache titik distribusi.', err);
     });
+    return () => {
+      isMountedRef.current = false;
+      if (statusTimerRef.current) {
+        clearTimeout(statusTimerRef.current);
+        statusTimerRef.current = null;
+      }
+    };
   }, []);
 
   const filteredPois = useMemo(
@@ -177,18 +187,34 @@ export default function MapScreen() {
       Alert.alert('Info', 'Belum ada data koordinat GPS yang terkunci.');
       return;
     }
+    if (statusTimerRef.current) {
+      clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
     try {
       const success = await SpatialStorageService.saveLocationLog(location);
+      if (!isMountedRef.current) return;
       setSaveStatusMessage(
         success
           ? 'Lokasi terakhir disimpan dengan aman.'
           : 'Penyimpanan lokasi hanya tersedia di perangkat.'
       );
-      setTimeout(() => setSaveStatusMessage(null), 3000);
+      statusTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          setSaveStatusMessage(null);
+        }
+        statusTimerRef.current = null;
+      }, 3000);
     } catch (err) {
       console.error('Gagal menyimpan lokasi terakhir.', err);
+      if (!isMountedRef.current) return;
       setSaveStatusMessage('Lokasi terakhir gagal disimpan.');
-      setTimeout(() => setSaveStatusMessage(null), 3000);
+      statusTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          setSaveStatusMessage(null);
+        }
+        statusTimerRef.current = null;
+      }, 3000);
     }
   }, [location]);
 

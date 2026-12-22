@@ -46,6 +46,19 @@ export default function MapScreen() {
   const [showGeofenceCircle, setShowGeofenceCircle] = useState<boolean>(true);
   const [showModeSelector, setShowModeSelector] = useState<boolean>(false);
   const [saveStatusMessage, setSaveStatusMessage] = useState<string | null>(null);
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (statusTimerRef.current) {
+        clearTimeout(statusTimerRef.current);
+        statusTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Simpan cache POI ke Scoped Storage pada mount awal
   useEffect(() => {
@@ -113,13 +126,34 @@ export default function MapScreen() {
       Alert.alert('Info', 'Belum ada data koordinat GPS yang terkunci.');
       return;
     }
-    const success = await SpatialStorageService.saveLocationLog(location);
-    if (success) {
-      setSaveStatusMessage('💾 Log koordinat berhasil disimpan ke Scoped Storage!');
-      setTimeout(() => setSaveStatusMessage(null), 3000);
-    } else {
-      setSaveStatusMessage('Penyimpanan lokal diabaikan pada platform web.');
-      setTimeout(() => setSaveStatusMessage(null), 3000);
+    if (statusTimerRef.current) {
+      clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+    try {
+      const success = await SpatialStorageService.saveLocationLog(location);
+      if (!isMountedRef.current) return;
+      setSaveStatusMessage(
+        success
+          ? '💾 Log koordinat berhasil disimpan ke Scoped Storage!'
+          : 'Penyimpanan lokal diabaikan pada platform web.'
+      );
+      statusTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          setSaveStatusMessage(null);
+        }
+        statusTimerRef.current = null;
+      }, 3000);
+    } catch (err) {
+      console.error('Gagal menyimpan log lokasi.', err);
+      if (!isMountedRef.current) return;
+      setSaveStatusMessage('Log koordinat gagal disimpan.');
+      statusTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          setSaveStatusMessage(null);
+        }
+        statusTimerRef.current = null;
+      }, 3000);
     }
   };
 
