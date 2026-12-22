@@ -5,17 +5,19 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { MOCK_FOOD_LISTINGS } from '@/constants/mock-food-items';
 import type { FoodListing } from '@/types/food-listing';
+import type { RealtimeListingEvent } from '@/types/sync';
 
 interface InventoryStore {
   items: FoodListing[];
   replaceInventory: (items: FoodListing[]) => void;
   upsertListing: (item: FoodListing) => void;
   removeListing: (id: string) => void;
+  applyRealtimeEvent: (event: RealtimeListingEvent) => void;
 }
 
 export const useInventoryStore = create<InventoryStore>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       items: MOCK_FOOD_LISTINGS,
       replaceInventory: (items) => set({ items }),
       upsertListing: (item) =>
@@ -33,6 +35,14 @@ export const useInventoryStore = create<InventoryStore>()(
         set((state) => ({
           items: state.items.filter((item) => item.id !== id),
         })),
+      applyRealtimeEvent: (event) => {
+        if (event.type === 'removed') {
+          get().removeListing(event.item.id);
+          return;
+        }
+
+        get().upsertListing(event.item);
+      },
     }),
     {
       name: 'nyambagi.inventory.v1',
