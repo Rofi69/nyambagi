@@ -51,6 +51,7 @@ export function useLocationTracking(
 
   const locationWatcherRef = useRef<Location.LocationSubscription | null>(null);
   const rxSubscriptionRef = useRef<RxSubscription | null>(null);
+  const trackingGenerationRef = useRef(0);
   const trackingModeRef = useRef<TrackingMode>(initialMode);
   const currentIntervalRef = useRef(currentInterval);
 
@@ -88,6 +89,7 @@ export function useLocationTracking(
    * Menghentikan langganan tracking lokasi aktif.
    */
   const stopTracking = useCallback(() => {
+    trackingGenerationRef.current += 1;
     if (locationWatcherRef.current) {
       locationWatcherRef.current.remove();
       locationWatcherRef.current = null;
@@ -99,7 +101,14 @@ export function useLocationTracking(
    * Memulai atau mengonfigurasi ulang watcher dengan interval tertentu.
    */
   const startWatcherWithInterval = useCallback(
-    async (distInterval: number, timeInt: number, accuracy: Location.Accuracy) => {
+    async (
+      distInterval: number,
+      timeInt: number,
+      accuracy: Location.Accuracy,
+      generation: number
+    ) => {
+      if (generation !== trackingGenerationRef.current) return;
+
       // Hapus watcher sebelumnya jika ada
       if (locationWatcherRef.current) {
         locationWatcherRef.current.remove();
@@ -119,10 +128,16 @@ export function useLocationTracking(
           }
         );
 
+        if (generation !== trackingGenerationRef.current) {
+          sub.remove();
+          return;
+        }
+
         locationWatcherRef.current = sub;
         setIsTracking(true);
         setCurrentInterval({ distanceInterval: distInterval, timeInterval: timeInt });
       } catch (err) {
+        if (generation !== trackingGenerationRef.current) return;
         const msg = err instanceof Error ? err.message : 'Gagal memulai pemantauan lokasi.';
         setError(msg);
         setIsTracking(false);
@@ -135,12 +150,14 @@ export function useLocationTracking(
    * Memulai tracking lokasi sesuai mode yang dipilih.
    */
   const startTracking = useCallback(async () => {
+    const generation = trackingGenerationRef.current + 1;
+    trackingGenerationRef.current = generation;
     setError(null);
     let hasPerm = permissionStatus === 'granted';
 
     if (!hasPerm) {
       hasPerm = await requestPermission();
-      if (!hasPerm) return;
+      if (!hasPerm || generation !== trackingGenerationRef.current) return;
     }
 
     try {
@@ -148,6 +165,7 @@ export function useLocationTracking(
       const initialPos = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
+      if (generation !== trackingGenerationRef.current) return;
       locationStream.emitRawLocation(initialPos);
 
       // Mulai watcher berdasarkan mode
@@ -157,9 +175,11 @@ export function useLocationTracking(
       await startWatcherWithInterval(
         profile.distanceInterval,
         profile.timeInterval,
-        profile.accuracy
+        profile.accuracy,
+        generation
       );
     } catch (err) {
+      if (generation !== trackingGenerationRef.current) return;
       const msg = err instanceof Error ? err.message : 'Gagal mendapatkan lokasi awal.';
       setError(msg);
     }
@@ -195,10 +215,13 @@ export function useLocationTracking(
 
       if (isTracking) {
         const profile = TRACKING_PROFILES[mode];
+        const generation = trackingGenerationRef.current + 1;
+        trackingGenerationRef.current = generation;
         startWatcherWithInterval(
           profile.distanceInterval,
           profile.timeInterval,
-          profile.accuracy
+          profile.accuracy,
+          generation
         );
       }
     },
@@ -222,16 +245,22 @@ export function useLocationTracking(
           Math.abs(adaptive.distanceInterval - current.distanceInterval) >= 5 ||
           Math.abs(adaptive.timeInterval - current.timeInterval) >= 1000
         ) {
+          const generation = trackingGenerationRef.current + 1;
+          trackingGenerationRef.current = generation;
           startWatcherWithInterval(
             adaptive.distanceInterval,
             adaptive.timeInterval,
-            Location.Accuracy.High
+            Location.Accuracy.High,
+            generation
           );
         }
       }
     });
 
     return () => {
+      trackingGenerationRef.current += 1;
+      locationWatcherRef.current?.remove();
+      locationWatcherRef.current = null;
       if (rxSubscriptionRef.current) {
         rxSubscriptionRef.current.unsubscribe();
         rxSubscriptionRef.current = null;

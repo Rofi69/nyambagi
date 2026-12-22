@@ -15,17 +15,29 @@ function assertNativeSecureStorage() {
   }
 }
 
-export async function getSecureItem(key: SecureStorageKey): Promise<string | null> {
+async function runSecureStoreOperation<T>(
+  operation: string,
+  key: SecureStorageKey,
+  action: () => Promise<T>
+): Promise<T> {
   assertNativeSecureStorage();
-  return SecureStore.getItemAsync(key);
+
+  try {
+    return await action();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`SecureStore ${operation} failed for "${key}": ${reason}`);
+  }
+}
+
+export async function getSecureItem(key: SecureStorageKey): Promise<string | null> {
+  return runSecureStoreOperation('read', key, () => SecureStore.getItemAsync(key));
 }
 
 export async function setSecureItem(key: SecureStorageKey, value: string): Promise<void> {
-  assertNativeSecureStorage();
-  await SecureStore.setItemAsync(key, value);
+  await runSecureStoreOperation('write', key, () => SecureStore.setItemAsync(key, value));
 }
 
 export async function deleteSecureItem(key: SecureStorageKey): Promise<void> {
-  assertNativeSecureStorage();
-  await SecureStore.deleteItemAsync(key);
+  await runSecureStoreOperation('delete', key, () => SecureStore.deleteItemAsync(key));
 }
