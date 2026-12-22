@@ -20,7 +20,8 @@ export function CustomMapMarker({ poi, isSelected, onPress }: CustomMapMarkerPro
       onPress={() => onPress(poi)}
       tracksViewChanges={false}
       anchor={{ x: 0.5, y: 1.0 }}
-      calloutAnchor={{ x: 0.5, y: 0.0 }}>
+      calloutAnchor={{ x: 0.5, y: 0.0 }}
+      accessibilityLabel={`Penanda lokasi ${poi.name}, kategori ${meta.label}`}>
       <View style={[styles.markerContainer, isSelected && styles.selectedMarkerContainer]}>
         <View style={[styles.pinBubble, { backgroundColor: meta.color }, isSelected && styles.selectedBubble]}>
           <Text style={styles.pinIconText}>
@@ -58,7 +59,8 @@ export function UserMapMarker({ location }: UserMapMarkerProps) {
       }}
       anchor={{ x: 0.5, y: 0.5 }}
       flat={false}
-      tracksViewChanges={false}>
+      tracksViewChanges={false}
+      accessibilityLabel="Lokasi Anda saat ini">
       <View style={styles.userMarkerContainer}>
         <View style={styles.userPulseRing} />
         <View style={styles.userDot}>

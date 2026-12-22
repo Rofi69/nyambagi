@@ -3,33 +3,57 @@ import { useFocusEffect } from 'expo-router';
 import {
   Alert,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import MapView, { Circle, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import MapView, {
+  Circle,
+  Polyline,
+  PROVIDER_GOOGLE,
+  type Region,
+} from 'react-native-maps';
 
-import { NYAMBAGI_POIS } from '@/constants/nyambagi-poi';
+import {
+  filterPoisByCategory,
+  NYAMBAGI_POIS,
+  POI_CATEGORY_OPTIONS,
+  type POICategoryFilter,
+} from '@/constants/nyambagi-poi';
 import { CustomMapMarker, UserMapMarker } from '@/components/map/custom-map-marker';
 import { MarkerDetailCard } from '@/components/map/marker-detail-card';
 import { useLocationTracking } from '@/hooks/use-location-tracking';
 import { calculateSpatialDistance } from '@/utils/spatial/haversine';
 import { getActiveGeofences } from '@/utils/spatial/geofencing';
 import { SpatialStorageService } from '@/services/storage/spatial-storage';
-import { NyambagiPOI, TrackingMode } from '@/types/location';
+import type { NyambagiPOI, TrackingMode } from '@/types/location';
 
 // Koordinat awal default (Pusat Jakarta)
-const DEFAULT_COORDINATE = {
+const DEFAULT_COORDINATE: Region = {
   latitude: -6.195,
   longitude: 106.827,
   latitudeDelta: 0.09,
   longitudeDelta: 0.09,
 };
 
+const MIN_DELTA = 0.002;
+const MAX_DELTA = 40;
+
+function clampDelta(value: number): number {
+  return Math.min(MAX_DELTA, Math.max(MIN_DELTA, value));
+}
+
 export default function MapScreen() {
   const mapRef = useRef<MapView | null>(null);
+  const currentRegionRef = useRef<Region>(DEFAULT_COORDINATE);
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const isLandscape = width > height;
+
   const {
     location,
     error,
@@ -44,6 +68,7 @@ export default function MapScreen() {
   } = useLocationTracking('adaptive');
 
   const [selectedPoi, setSelectedPoi] = useState<NyambagiPOI | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<POICategoryFilter>('all');
   const [showPolyline, setShowPolyline] = useState<boolean>(true);
   const [showGeofenceCircle, setShowGeofenceCircle] = useState<boolean>(true);
   const [showModeSelector, setShowModeSelector] = useState<boolean>(false);
@@ -57,10 +82,15 @@ export default function MapScreen() {
   );
 
   useEffect(() => {
-    void SpatialStorageService.cachePOIsLocally(NYAMBAGI_POIS).catch((error: unknown) => {
-      console.error('Gagal menyimpan cache titik distribusi.', error);
+    void SpatialStorageService.cachePOIsLocally(NYAMBAGI_POIS).catch((err: unknown) => {
+      console.error('Gagal menyimpan cache titik distribusi.', err);
     });
   }, []);
+
+  const filteredPois = useMemo(
+    () => filterPoisByCategory(NYAMBAGI_POIS, selectedCategory),
+    [selectedCategory]
+  );
 
   // Kalkulasi jarak Haversine ke marker yang dipilih secara real-time
   const selectedDistanceResult = useMemo(() => {
@@ -81,9 +111,29 @@ export default function MapScreen() {
     );
   }, [location]);
 
-  const handleCenterOnUser = () => {
-    if (location && mapRef.current) {
-      mapRef.current.animateToRegion(
+  const animateMapToRegion = useCallback((region: Region, duration = 600) => {
+    currentRegionRef.current = region;
+    mapRef.current?.animateToRegion(region, duration);
+  }, []);
+
+  const handleZoom = useCallback(
+    (factor: number) => {
+      const region = currentRegionRef.current;
+      animateMapToRegion(
+        {
+          ...region,
+          latitudeDelta: clampDelta(region.latitudeDelta * factor),
+          longitudeDelta: clampDelta(region.longitudeDelta * factor),
+        },
+        280
+      );
+    },
+    [animateMapToRegion]
+  );
+
+  const handleCenterOnUser = useCallback(() => {
+    if (location) {
+      animateMapToRegion(
         {
           latitude: location.latitude,
           longitude: location.longitude,
@@ -93,13 +143,13 @@ export default function MapScreen() {
         800
       );
     } else {
-      refreshLocation();
+      void refreshLocation();
     }
-  };
+  }, [animateMapToRegion, location, refreshLocation]);
 
-  const handleCenterOnMarker = (poi: NyambagiPOI) => {
-    if (mapRef.current) {
-      mapRef.current.animateToRegion(
+  const handleCenterOnMarker = useCallback(
+    (poi: NyambagiPOI) => {
+      animateMapToRegion(
         {
           latitude: poi.coordinates.latitude,
           longitude: poi.coordinates.longitude,
@@ -108,10 +158,21 @@ export default function MapScreen() {
         },
         800
       );
-    }
-  };
+    },
+    [animateMapToRegion]
+  );
 
-  const handleSaveLocationSnapshot = async () => {
+  const handleSelectCategory = useCallback(
+    (category: POICategoryFilter) => {
+      setSelectedCategory(category);
+      if (selectedPoi && category !== 'all' && selectedPoi.category !== category) {
+        setSelectedPoi(null);
+      }
+    },
+    [selectedPoi]
+  );
+
+  const handleSaveLocationSnapshot = useCallback(async () => {
     if (!location) {
       Alert.alert('Info', 'Belum ada data koordinat GPS yang terkunci.');
       return;
@@ -124,12 +185,12 @@ export default function MapScreen() {
           : 'Penyimpanan lokasi hanya tersedia di perangkat.'
       );
       setTimeout(() => setSaveStatusMessage(null), 3000);
-    } catch (error) {
-      console.error('Gagal menyimpan lokasi terakhir.', error);
+    } catch (err) {
+      console.error('Gagal menyimpan lokasi terakhir.', err);
       setSaveStatusMessage('Lokasi terakhir gagal disimpan.');
       setTimeout(() => setSaveStatusMessage(null), 3000);
     }
-  };
+  }, [location]);
 
   // Garis lurus (Polyline) antara posisi user dan target bantuan
   const polylineCoordinates = useMemo(() => {
@@ -140,21 +201,63 @@ export default function MapScreen() {
     ];
   }, [selectedPoi, location, showPolyline]);
 
+  const mapPadding = useMemo(
+    () => ({
+      top: isLandscape ? Math.max(78, insets.top + 68) : Math.max(118, insets.top + 104),
+      right: isLandscape ? Math.max(64, insets.right + 56) : Math.max(64, insets.right + 52),
+      bottom: selectedPoi && !isLandscape ? Math.min(230, Math.round(height * 0.34)) : Math.max(16, insets.bottom + 8),
+      left: Math.max(12, insets.left + 8),
+    }),
+    [height, insets.bottom, insets.left, insets.right, insets.top, isLandscape, selectedPoi]
+  );
+
+  const headerContainerPosition = isLandscape
+    ? {
+        top: Math.max(10, insets.top + 6),
+        left: Math.max(16, insets.left + 12),
+        width: Math.min(480, Math.round(width * 0.56)),
+      }
+    : {
+        top: Math.max(12, insets.top + 6),
+        left: Math.max(16, insets.left + 12),
+        right: Math.max(16, insets.right + 12),
+      };
+
+  const fabGroupPosition = isLandscape
+    ? {
+        top: Math.max(10, insets.top + 6),
+        right: Math.max(16, insets.right + 12),
+        maxWidth: Math.max(150, Math.round(width * 0.36)),
+        flexDirection: 'row' as const,
+        flexWrap: 'wrap' as const,
+        justifyContent: 'flex-end' as const,
+      }
+    : {
+        top: Math.max(146, insets.top + 134),
+        right: Math.max(16, insets.right + 12),
+        flexDirection: 'column' as const,
+      };
+
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { width, height }]}>
       <MapView
         ref={mapRef}
-        style={styles.map}
+        style={[styles.map, { width, height }]}
         provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
         initialRegion={DEFAULT_COORDINATE}
+        mapPadding={mapPadding}
+        onRegionChangeComplete={(region) => {
+          currentRegionRef.current = region;
+        }}
         showsCompass
         showsScale
-        toolbarEnabled={false}>
+        toolbarEnabled={false}
+        accessibilityLabel="Peta interaktif titik distribusi bantuan NyamBagi">
         {/* Custom Marker Posisi Pengguna */}
         {location && <UserMapMarker location={location} />}
 
         {/* Custom Markers Titik Distribusi Nyambagi */}
-        {NYAMBAGI_POIS.map((poi) => (
+        {filteredPois.map((poi) => (
           <CustomMapMarker
             key={poi.id}
             poi={poi}
@@ -185,8 +288,10 @@ export default function MapScreen() {
         )}
       </MapView>
 
-      {/* Floating Header & Telemetry LBS */}
-      <SafeAreaView style={styles.floatingHeaderContainer} pointerEvents="box-none">
+      {/* Floating Header, Filter Kategori & Telemetry LBS */}
+      <View
+        style={[styles.floatingHeaderContainer, headerContainerPosition]}
+        pointerEvents="box-none">
         <View style={styles.headerGlassCard}>
           <View style={styles.headerLeft}>
             <Text style={styles.appTitleText}>Peta Nyambagi</Text>
@@ -207,16 +312,48 @@ export default function MapScreen() {
 
           <TouchableOpacity
             style={styles.modePillButton}
-            onPress={() => setShowModeSelector(!showModeSelector)}>
+            onPress={() => setShowModeSelector(!showModeSelector)}
+            accessibilityRole="button"
+            accessibilityLabel={`Pilih mode pelacakan GPS, saat ini ${trackingMode}`}>
             <Text style={styles.modePillText}>
               ⚙️ {trackingMode === 'adaptive' ? 'Adaptif' : trackingMode}
             </Text>
           </TouchableOpacity>
         </View>
 
+        {/* Filter Kategori Posko */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterChipsScroll}
+          style={styles.filterChipsRow}>
+          {POI_CATEGORY_OPTIONS.map((option) => {
+            const isActive = selectedCategory === option.key;
+            return (
+              <TouchableOpacity
+                key={option.key}
+                style={[styles.filterChip, isActive && styles.filterChipActive]}
+                onPress={() => handleSelectCategory(option.key)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isActive }}
+                accessibilityLabel={`Filter titik distribusi kategori ${option.label}`}>
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    isActive && styles.filterChipTextActive,
+                  ]}>
+                  {option.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
         {/* Banner Notifikasi Geofencing Aktif */}
         {activeGeofences.length > 0 && (
-          <View style={styles.geofenceActiveBanner}>
+          <View
+            style={styles.geofenceActiveBanner}
+            accessibilityLabel={`Anda berada dalam radius zona bantuan ${activeGeofences[0].poi.name}`}>
             <Text style={styles.geofenceActiveText}>
               📍 Anda berada dalam radius zona bantuan:{' '}
               <Text style={styles.geofenceActiveBold}>{activeGeofences[0].poi.name}</Text>
@@ -226,79 +363,122 @@ export default function MapScreen() {
 
         {/* Banner Notifikasi Simpan Storage */}
         {saveStatusMessage && (
-          <View style={styles.storageStatusBanner}>
+          <View style={styles.storageStatusBanner} accessibilityLabel={saveStatusMessage}>
             <Text style={styles.storageStatusText}>{saveStatusMessage}</Text>
           </View>
         )}
 
         {/* Mode Selector Dropdown */}
         {showModeSelector && (
-          <View style={styles.modeDropdownCard}>
+          <ScrollView
+            style={[
+              styles.modeDropdownCard,
+              { maxHeight: Math.max(130, height - 150) },
+            ]}
+            bounces={false}>
             <Text style={styles.dropdownTitle}>Pilih Profil Tracking Jarak:</Text>
             {(['adaptive', 'high-accuracy', 'balanced', 'passive'] as TrackingMode[]).map(
-              (m) => (
-                <TouchableOpacity
-                  key={m}
-                  style={[
-                    styles.modeOptionRow,
-                    trackingMode === m && styles.selectedModeOption,
-                  ]}
-                  onPress={() => {
-                    setTrackingMode(m);
-                    setShowModeSelector(false);
-                  }}>
-                  <Text
+              (m) => {
+                const modeLabel =
+                  m === 'adaptive'
+                    ? '⚡ Adaptif (Dynamic Kecepatan)'
+                    : m === 'high-accuracy'
+                      ? '🎯 Presisi Tinggi (2m / 1s)'
+                      : m === 'balanced'
+                        ? '⚖️ Seimbang (10m / 4s)'
+                        : '🔋 Hemat Daya (25m / 10s)';
+                return (
+                  <TouchableOpacity
+                    key={m}
                     style={[
-                      styles.modeOptionText,
-                      trackingMode === m && styles.selectedModeOptionText,
-                    ]}>
-                    {m === 'adaptive' && '⚡ Adaptif (Dynamic Kecepatan)'}
-                    {m === 'high-accuracy' && '🎯 Presisi Tinggi (2m / 1s)'}
-                    {m === 'balanced' && '⚖️ Seimbang (10m / 4s)'}
-                    {m === 'passive' && '🔋 Hemat Daya (25m / 10s)'}
-                  </Text>
-                </TouchableOpacity>
-              )
+                      styles.modeOptionRow,
+                      trackingMode === m && styles.selectedModeOption,
+                    ]}
+                    onPress={() => {
+                      setTrackingMode(m);
+                      setShowModeSelector(false);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: trackingMode === m }}
+                    accessibilityLabel={`Mode pelacakan ${modeLabel}`}>
+                    <Text
+                      style={[
+                        styles.modeOptionText,
+                        trackingMode === m && styles.selectedModeOptionText,
+                      ]}>
+                      {modeLabel}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              }
             )}
-          </View>
+          </ScrollView>
         )}
 
         {/* Error / Permission Banner */}
         {error && (
           <TouchableOpacity
             style={styles.errorBanner}
-            onPress={() => requestPermission()}>
+            onPress={() => requestPermission()}
+            accessibilityRole="button"
+            accessibilityLabel={`Peringatan lokasi: ${error}. Ketuk untuk meminta izin lokasi`}>
             <Text style={styles.errorBannerText}>⚠️ {error} (Ketuk untuk izin)</Text>
           </TouchableOpacity>
         )}
-      </SafeAreaView>
+      </View>
 
-      {/* Floating Action Buttons di samping kanan */}
-      <View style={styles.floatingActionButtons}>
+      {/* Floating Action Buttons (Zoom, Lokasi & Kontrol Peta) */}
+      <View style={[styles.floatingActionButtons, fabGroupPosition]}>
+        <TouchableOpacity
+          style={styles.actionFab}
+          onPress={() => handleZoom(0.5)}
+          accessibilityRole="button"
+          accessibilityLabel="Perbesar peta">
+          <Text style={styles.zoomFabText}>+</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.actionFab}
+          onPress={() => handleZoom(2)}
+          accessibilityRole="button"
+          accessibilityLabel="Perkecil peta">
+          <Text style={styles.zoomFabText}>−</Text>
+        </TouchableOpacity>
+
         <TouchableOpacity
           style={styles.actionFab}
           onPress={handleCenterOnUser}
-          accessibilityLabel="Pusatkan Lokasi Saya">
+          accessibilityRole="button"
+          accessibilityLabel="Pusatkan peta ke lokasi saya">
           <Text style={styles.actionFabIcon}>🎯</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.actionFab}
           onPress={() => setShowPolyline(!showPolyline)}
-          accessibilityLabel="Toggle Garis Lurus">
+          accessibilityRole="button"
+          accessibilityLabel={
+            showPolyline ? 'Sembunyikan garis jarak Haversine' : 'Tampilkan garis jarak Haversine'
+          }>
           <Text style={styles.actionFabIcon}>{showPolyline ? '📏' : '📐'}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.actionFab}
           onPress={() => setShowGeofenceCircle(!showGeofenceCircle)}
-          accessibilityLabel="Toggle Lingkaran Geofence">
+          accessibilityRole="button"
+          accessibilityLabel={
+            showGeofenceCircle
+              ? 'Sembunyikan lingkaran radius geofence'
+              : 'Tampilkan lingkaran radius geofence'
+          }>
           <Text style={styles.actionFabIcon}>{showGeofenceCircle ? '⭕' : '🔘'}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.actionFab}
           onPress={handleSaveLocationSnapshot}
+          accessibilityRole="button"
           accessibilityLabel="Simpan lokasi terakhir secara aman">
           <Text style={styles.actionFabIcon}>💾</Text>
         </TouchableOpacity>
@@ -306,14 +486,16 @@ export default function MapScreen() {
         <TouchableOpacity
           style={styles.actionFab}
           onPress={refreshLocation}
-          accessibilityLabel="Segarkan GPS">
+          accessibilityRole="button"
+          accessibilityLabel="Segarkan koordinat GPS">
           <Text style={styles.actionFabIcon}>🔄</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Detail Card saat Marker Diklik */}
+      {/* Detail Card saat Marker Diklik (Animasi FadeInDown / FadeOutDown) */}
       {selectedPoi && (
         <MarkerDetailCard
+          key={selectedPoi.id}
           poi={selectedPoi}
           distanceResult={selectedDistanceResult}
           onCenterOnMarker={() => handleCenterOnMarker(selectedPoi)}
@@ -334,9 +516,6 @@ const styles = StyleSheet.create({
   },
   floatingHeaderContainer: {
     position: 'absolute',
-    top: 12,
-    left: 16,
-    right: 16,
     zIndex: 10,
   },
   headerGlassCard: {
@@ -357,6 +536,8 @@ const styles = StyleSheet.create({
   },
   headerLeft: {
     flexDirection: 'column',
+    flex: 1,
+    marginRight: 8,
   },
   appTitleText: {
     fontSize: 15,
@@ -391,6 +572,33 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: '#2563EB',
+  },
+  filterChipsRow: {
+    marginTop: 8,
+  },
+  filterChipsScroll: {
+    gap: 6,
+    paddingRight: 8,
+  },
+  filterChip: {
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  filterChipActive: {
+    backgroundColor: '#176B4A',
+    borderColor: '#176B4A',
+  },
+  filterChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  filterChipTextActive: {
+    color: '#FFFFFF',
   },
   geofenceActiveBanner: {
     backgroundColor: '#ECFDF5',
@@ -472,15 +680,13 @@ const styles = StyleSheet.create({
   },
   floatingActionButtons: {
     position: 'absolute',
-    right: 16,
-    top: 100,
-    gap: 10,
+    gap: 8,
     zIndex: 8,
   },
   actionFab: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
@@ -493,6 +699,12 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   actionFabIcon: {
-    fontSize: 18,
+    fontSize: 17,
+  },
+  zoomFabText: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#0F172A',
+    lineHeight: 22,
   },
 });
